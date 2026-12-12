@@ -107,6 +107,102 @@ class LocalLinkTests(unittest.TestCase):
         source = self.write("start.md", "```\n# Fake Heading\n```\n[bad](#fake-heading)\n")
         self.assertEqual(self.check(source)["status"], "broken")
 
+    def test_fence_inside_comment_does_not_hide_following_links_or_headings(self):
+        source = self.write(
+            "start.md",
+            "<!--\n```\n[ignored](hidden.md)\n# Hidden\n-->\n"
+            "# Visible\n[good](#visible)\n[bad](missing.md)\n[hidden](#hidden)\n",
+        )
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 3)
+        self.assertEqual(result["issue_count"], 2)
+        self.assertEqual(
+            [(issue["line"], issue["code"]) for issue in result["issues"]],
+            [(8, "missing_target"), (9, "missing_anchor")],
+        )
+
+    def test_comment_opener_inside_inline_code_does_not_hide_real_link(self):
+        source = self.write("start.md", "`<!--`\n[bad](missing.md)\n")
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 2)
+        self.assertEqual(result["issues"][0]["code"], "missing_target")
+
+    def test_comment_opener_inside_fenced_code_does_not_hide_real_link(self):
+        source = self.write(
+            "start.md", "```html\n<!-- [ignored](hidden.md)\n```\n[bad](missing.md)\n"
+        )
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 4)
+        self.assertEqual(result["issues"][0]["target"], "missing.md")
+
+    def test_multiline_comment_masks_code_and_links_but_preserves_source_lines(self):
+        source = self.write(
+            "start.md", "<!-- `literal\n[ignored](hidden.md)\n-->\n[bad](missing.md)\n"
+        )
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 4)
+        self.assertEqual(result["issues"][0]["target"], "missing.md")
+
+    def test_multiline_inline_code_masks_comments_and_links_but_preserves_lines(self):
+        source = self.write(
+            "start.md", "`literal\n<!-- [ignored](hidden.md)\n`\n[bad](missing.md)\n"
+        )
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 4)
+        self.assertEqual(result["issues"][0]["target"], "missing.md")
+
+    def test_unmatched_inline_code_does_not_close_inside_fenced_block(self):
+        source = self.write(
+            "start.md",
+            "`literal\n```python\n`\n[ignored](hidden.md)\n```\n[bad](missing.md)\n",
+        )
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 6)
+        self.assertEqual(result["issues"][0]["target"], "missing.md")
+
+    def test_inline_code_does_not_cross_blank_line(self):
+        source = self.write("start.md", "`literal\n\n[bad](missing.md)\n`\n")
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 3)
+        self.assertEqual(result["issues"][0]["target"], "missing.md")
+
+    def test_inline_code_does_not_cross_atx_heading(self):
+        source = self.write("start.md", "`literal\n# [bad](missing.md)\n`\n")
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 2)
+        self.assertEqual(result["issues"][0]["target"], "missing.md")
+
+    def test_comment_closing_before_link_on_same_line_keeps_real_link(self):
+        source = self.write("start.md", "<!-- ` [ignored](hidden.md) --> [bad](missing.md)\n")
+        result = self.check(source)
+        self.assertEqual(result["status"], "broken")
+        self.assertEqual(result["links_checked"], 1)
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["line"], 1)
+        self.assertEqual(result["issues"][0]["target"], "missing.md")
+
     def test_full_and_collapsed_reference_links(self):
         source = self.write("start.md", "[guide][User GUIDE]\n[manual][]\n![preview][picture]\n\n[user guide]: guide.md#overview \"Guide title\"\n[manual]: <manual with spaces.txt>\n[picture]: image.png\n")
         self.write("guide.md", "# Overview\n")

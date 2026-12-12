@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_right
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import unquote, urlsplit
@@ -10,6 +11,8 @@ from urllib.parse import unquote, urlsplit
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
 _MARKDOWN_SUFFIXES = {'.md', '.markdown'}
 _SCHEME = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')
+_FENCE_OPEN = re.compile(r' {0,3}(`{3,}|~{3,})([^\r\n]*)')
+_ATX_OPEN = re.compile(r' {0,3}#{1,6}(?:[ \t]|\r?$)')
 
 
 def _blank(text: str) -> str:
@@ -27,41 +30,62 @@ def _escaped(text: str, position: int) -> bool:
 
 def _mask(text: str, *, inline: bool = True) -> str:
     """Mask code/comments while preserving source offsets and line numbers."""
-    lines = text.splitlines(keepends=True)
-    fence_char = ''
-    fence_length = 0
-    for index, line in enumerate(lines):
-        if fence_char:
-            if re.match(r' {0,3}' + re.escape(fence_char) + '{' + str(fence_length) + r',}[ \t]*(?:\r?\n)?$', line):
-                fence_char = ''
-            lines[index] = _blank(line)
-            continue
-        opening = re.match(r' {0,3}(`{3,}|~{3,})(.*)', line)
-        if opening and not (opening[1][0] == '`' and '`' in opening[2]):
-            fence_char = opening[1][0]
-            fence_length = len(opening[1])
-            lines[index] = _blank(line)
-    result = ''.join(lines)
-    result = re.sub(r'<!--[\s\S]*?(?:-->|\Z)', lambda m: _blank(m[0]), result)
-    if not inline:
-        return result
-    chars = list(result)
+    # Consume each ignored region before looking for another opener. Separate
+    # passes let a fence inside a comment (or a comment inside code) swallow
+    # real links after that region has ended.
+    # Inline code cannot consume a later block's delimiter. Compute boundaries
+    # once so unmatched openers do not rescan every subsequent line.
+    block_starts = []
+    for line in re.finditer(r'^[^\n]*', text, re.MULTILINE):
+        opening = _FENCE_OPEN.match(text, line.start())
+        fence = opening and not (opening[1][0] == '`' and '`' in opening[2])
+        if not line[0].strip() or fence or _ATX_OPEN.match(line[0]):
+            block_starts.append(line.start())
+    chars = list(text)
     position = 0
-    while position < len(result):
-        if result[position] != '`' or _escaped(result, position):
+    while position < len(text):
+        if position == 0 or text[position - 1] == '\n':
+            opening = _FENCE_OPEN.match(text, position)
+            if opening and not (opening[1][0] == '`' and '`' in opening[2]):
+                closing = re.compile(r' {0,3}' + re.escape(opening[1][0])
+                                     + '{' + str(len(opening[1])) + r',}[ \t]*\r?$')
+                end = text.find('\n', position)
+                end = len(text) if end < 0 else end + 1
+                while end < len(text):
+                    next_end = text.find('\n', end)
+                    next_end = len(text) if next_end < 0 else next_end + 1
+                    if closing.fullmatch(text[end:next_end].rstrip('\n')):
+                        end = next_end
+                        break
+                    end = next_end
+                chars[position:end] = _blank(text[position:end])
+                position = end
+                continue
+        if text.startswith('<!--', position) and not _escaped(text, position):
+            end = text.find('-->', position + 4)
+            end = len(text) if end < 0 else end + 3
+            chars[position:end] = _blank(text[position:end])
+            position = end
+            continue
+        if text[position] != '`' or _escaped(text, position):
             position += 1
             continue
         end = position + 1
-        while end < len(result) and result[end] == '`':
+        while end < len(text) and text[end] == '`':
             end += 1
-        marker = result[position:end]
+        marker = text[position:end]
+        next_block = bisect_right(block_starts, position)
+        limit = block_starts[next_block] if next_block < len(block_starts) else len(text)
         closing = end
         while True:
-            closing = result.find(marker, closing)
+            closing = text.find(marker, closing, limit)
             if closing < 0:
                 break
-            if (closing == 0 or result[closing - 1] != '`') and (closing + len(marker) == len(result) or result[closing + len(marker)] != '`'):
-                chars[position:closing + len(marker)] = _blank(result[position:closing + len(marker)])
+            if text[closing - 1] != '`' and (closing + len(marker) == len(text) or text[closing + len(marker)] != '`'):
+                # Keep inline-code contents for heading slugs, while still
+                # protecting literal comment markers from interpretation.
+                if inline:
+                    chars[position:closing + len(marker)] = _blank(text[position:closing + len(marker)])
                 position = closing + len(marker)
                 break
             closing += len(marker)

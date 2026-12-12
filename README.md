@@ -41,6 +41,10 @@ The default root is the current working directory. Relative links resolve from t
 
 Fenced code blocks, inline code, and HTML comments are ignored. URLs with a scheme, including `https:` and `mailto:`, and protocol-relative URLs are counted as skipped. Query strings do not affect local path checks. Fragments on images and non-Markdown targets are not validated.
 
+### Changes in 0.1.1
+
+Fixed false clean reports when a comment contains a code fence or a code span contains `<!--`. Markers inside ignored content no longer hide real links or headings after it. Diagnostics retain their original source line numbers.
+
 ## Reports and exit codes
 
 Text output identifies the source path, line, target, and issue code, followed by a summary. JSON output contains the same diagnostics and counts:
