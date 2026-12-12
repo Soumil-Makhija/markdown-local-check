@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "markdown-local-check"
+version = "0.1.0"
+description = "Check local Markdown file links and heading anchors without network requests"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{name = "Soumil Makhija"}]
+dependencies = []
+
+[project.scripts]
+markdown-local-check = "markdown_local_check.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
